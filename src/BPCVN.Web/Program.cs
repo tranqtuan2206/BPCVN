@@ -94,17 +94,6 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
 
 var app = builder.Build();
 
-// Cấu hình Forwarded Headers để nhận đúng HTTPS, Host và IP gốc khi chạy sau Cloudflare Worker proxy
-var forwardedOptions = new ForwardedHeadersOptions
-{
-    ForwardedHeaders = ForwardedHeaders.XForwardedFor
-                     | ForwardedHeaders.XForwardedProto
-                     | ForwardedHeaders.XForwardedHost
-};
-forwardedOptions.KnownNetworks.Clear();
-forwardedOptions.KnownProxies.Clear();
-app.UseForwardedHeaders(forwardedOptions);
-
 // ── Seed Database ─────────────────────────────────────────────────────────────
 // Tạo scope để resolve các service cần thiết cho việc seed dữ liệu
 using (var scope = app.Services.CreateScope())
@@ -127,6 +116,20 @@ if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Home/Error");
     app.UseHsts();
 }
+
+// Cấu hình Forwarded Headers đọc từ header tùy chỉnh của Cloudflare Worker proxy
+var forwardedOptions = new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor
+                     | ForwardedHeaders.XForwardedProto
+                     | ForwardedHeaders.XForwardedHost,
+    ForwardedProtoHeaderName = "X-Proxy-Proto",
+    ForwardedHostHeaderName = "X-Proxy-Host",
+    ForwardLimit = null
+};
+forwardedOptions.KnownNetworks.Clear();
+forwardedOptions.KnownProxies.Clear();
+app.UseForwardedHeaders(forwardedOptions);
 
 app.UseHttpsRedirection();
 
