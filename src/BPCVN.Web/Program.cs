@@ -92,16 +92,18 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
             : CookieSecurePolicy.Always;
     });
 
-// Cấu hình Forwarded Headers để nhận đúng HTTPS và IP gốc khi chạy sau Cloudflare Proxy / IIS
-builder.Services.Configure<ForwardedHeadersOptions>(options =>
-{
-    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    // Chấp nhận header chuyển tiếp từ reverse proxy bên ngoài (Cloudflare)
-    options.KnownNetworks.Clear();
-    options.KnownProxies.Clear();
-});
-
 var app = builder.Build();
+
+// Cấu hình Forwarded Headers để nhận đúng HTTPS, Host và IP gốc khi chạy sau Cloudflare Worker proxy
+var forwardedOptions = new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor
+                     | ForwardedHeaders.XForwardedProto
+                     | ForwardedHeaders.XForwardedHost
+};
+forwardedOptions.KnownNetworks.Clear();
+forwardedOptions.KnownProxies.Clear();
+app.UseForwardedHeaders(forwardedOptions);
 
 // ── Seed Database ─────────────────────────────────────────────────────────────
 // Tạo scope để resolve các service cần thiết cho việc seed dữ liệu
@@ -120,24 +122,8 @@ using (var scope = app.Services.CreateScope())
 
 
 // ── Middleware Pipeline ───────────────────────────────────────────────────────
-// Phải đặt UseForwardedHeaders trước HttpsRedirection, Canonical Redirect và RateLimiter
-app.UseForwardedHeaders();
-
-// Tự động chuyển hướng tên miền tạm của hosting (*.etempurl.com) sang domain chính thức bpcvn.dev
 if (!app.Environment.IsDevelopment())
 {
-    app.Use(async (context, next) =>
-    {
-        var redirectUrl = Program.GetCanonicalRedirectUrl(
-            context, app.Environment.IsDevelopment(), app.Configuration);
-        if (redirectUrl != null)
-        {
-            context.Response.Redirect(redirectUrl, permanent: false);
-            return;
-        }
-        await next();
-    });
-
     app.UseExceptionHandler("/Home/Error");
     app.UseHsts();
 }
@@ -211,36 +197,6 @@ public partial class Program
             return configured.TrimEnd('/');
 
         return isDevelopment ? null : DefaultProductionBaseUrl;
-    }
-
-    /// <summary>
-    /// Tạo URL chuyển hướng về domain chính nếu người dùng truy cập trực tiếp tên miền tạm của hosting (*.etempurl.com).
-    /// Bỏ qua nếu request đi qua Cloudflare Proxy (có header CF-Ray) để tránh vòng lặp redirect.
-    /// </summary>
-    public static string? GetCanonicalRedirectUrl(HttpContext context, bool isDevelopment, IConfiguration config)
-    {
-        if (isDevelopment)
-            return null;
-
-        if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
-            return null;
-
-        // Tránh vòng lặp nếu request đã đi qua Cloudflare Proxy nhưng origin host bị rewrite về .etempurl.com
-        if (context.Request.Headers.ContainsKey("CF-Ray"))
-            return null;
-
-        var host = context.Request.Host.Host;
-        if (string.IsNullOrWhiteSpace(host) ||
-            !host.EndsWith(".etempurl.com", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        var baseUrl = ResolvePublicBaseUrl(config, isDevelopment);
-        if (string.IsNullOrEmpty(baseUrl))
-            return null;
-
-        return $"{baseUrl}{context.Request.PathBase}{context.Request.Path}{context.Request.QueryString}";
     }
 
     /// <summary>
